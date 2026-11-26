@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>Minecraft AR VR</title>
+  <title>AR VR Шутер</title>
   <style>
     body, html {
       margin: 0;
@@ -34,7 +34,7 @@
       height: 100%;
       object-fit: cover;
     }
-    /* 3D-сцена поверх камеры */
+    /* 3D-сцена */
     #three-canvas {
       position: fixed;
       top: 0;
@@ -44,33 +44,46 @@
       z-index: 2;
       pointer-events: none;
     }
-    /* Прицелы по центру каждого глаза */
+    /* Прицелы */
     .crosshair {
       position: fixed;
       top: 50%;
-      width: 18px;
-      height: 18px;
-      border: 3px solid rgba(255, 255, 255, 0.85);
+      width: 22px;
+      height: 22px;
+      border: 3px solid rgba(0, 255, 255, 0.85);
       border-radius: 50%;
       transform: translate(-50%, -50%);
       z-index: 5;
       pointer-events: none;
-      transition: transform 0.2s, border-color 0.2s;
+      transition: transform 0.1s, border-color 0.1s;
     }
     #cross-left { left: 25vw; }
     #cross-right { left: 75vw; }
-    .crosshair.charging {
-      border-color: #2ed573;
+    .crosshair.lock {
+      border-color: #ff4757;
       transform: translate(-50%, -50%) scale(1.4);
     }
-    /* Стартовый экран */
+    /* Счетчик очков для обоих глаз */
+    .hud {
+      position: fixed;
+      top: 15px;
+      color: #00ffcc;
+      font-size: 18px;
+      font-weight: bold;
+      text-shadow: 0 0 6px #000;
+      z-index: 5;
+      pointer-events: none;
+    }
+    #hud-left { left: 20vw; }
+    #hud-right { left: 70vw; }
+        /* Стартовый экран */
     #start-screen {
       position: fixed;
       top: 0;
       left: 0;
       width: 100%;
       height: 100%;
-      background: rgba(0, 0, 0, 0.9);
+      background: rgba(0, 0, 0, 0.92);
       z-index: 10;
       display: flex;
       flex-direction: column;
@@ -82,10 +95,10 @@
       box-sizing: border-box;
     }
     button {
-      padding: 15px 30px;
+      padding: 15px 35px;
       font-size: 18px;
-      background: #2ed573;
-      color: #000;
+      background: #ff4757;
+      color: #fff;
       border: none;
       border-radius: 8px;
       font-weight: bold;
@@ -96,132 +109,185 @@
 <body>
 
   <div id="start-screen">
-    <h2>Minecraft AR Очки</h2>
-    <p>Смотри на блок 1.5 секунды, чтобы пристроить к нему новый блок!</p>
-    <button id="start-btn">Начать стройку</button>
+    <h2>AR VR Шутер</h2>
+    <p>Оглядывайся вокруг, наводи прицел на врагов — бластер стреляет автоматически!</p>
+    <button id="start-btn">В БОЙ</button>
   </div>
 
-  <!-- Камера -->
   <div id="vr-cam">
     <div class="eye-cam"><video id="cam-left" autoplay playsinline muted></video></div>
     <div class="eye-cam"><video id="cam-right" autoplay playsinline muted></video></div>
   </div>
 
-  <!-- Прицелы -->
+  <div id="hud-left" class="hud">Очки: 0</div>
+  <div id="hud-right" class="hud">Очки: 0</div>
   <div id="cross-left" class="crosshair"></div>
   <div id="cross-right" class="crosshair"></div>
 
-  <!-- Подключаем Three.js и StereoEffect -->
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com",
-        "three/addons/": "https://unpkg.com"
-      }
-    }
-  </script>
+  <script src="https://cloudflare.com"></script>
+  <script src="https://jsdelivr.net"></script>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { StereoEffect } from 'three/addons/effects/StereoEffect.js';
-    import { DeviceOrientationControls } from 'three/addons/controls/DeviceOrientationControls.js';
-
+  <script>
     const startBtn = document.getElementById('start-btn');
     const startScreen = document.getElementById('start-screen');
     const crossLeft = document.getElementById('cross-left');
     const crossRight = document.getElementById('cross-right');
+    const hudLeft = document.getElementById('hud-left');
+    const hudRight = document.getElementById('hud-right');
 
-    // Генерируем пиксельную текстуру блока травы прямо в коде
-    function createGrassMaterials() {
-      function makeCanvas(drawFn) {
-        const c = document.createElement('canvas');
-        c.width = 16; c.height = 16;
-        const ctx = c.getContext('2d');
-        drawFn(ctx);
-        const tex = new THREE.CanvasTexture(c);
-        tex.magFilter = THREE.NearestFilter;
-        tex.minFilter = THREE.NearestFilter;
-        return new THREE.MeshLambertMaterial({ map: tex });
+    let score = 0;
+    let audioCtx;
+
+    // Простой синтезатор звука выстрела и взрыва
+    function playSound(type) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+          if (type === 'laser') {
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(800, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(150, audioCtx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.15);
+      } else if (type === 'boom') {
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.3);
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
       }
-      // Верх (зеленая трава)
-      const top = makeCanvas(ctx => {
-        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
-          ctx.fillStyle = Math.random() > 0.5 ? '#55a630' : '#80b918';
-          ctx.fillRect(x, y, 1, 1);
-        }
-      });
-      // Низ (земля)
-      const bottom = makeCanvas(ctx => {
-        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
-          ctx.fillStyle = Math.random() > 0.5 ? '#7f4f24' : '#582f0e';
-          ctx.fillRect(x, y, 1, 1);
-        }
-      });
-      // Бока (земля + трава сверху)
-      const side = makeCanvas(ctx => {
-        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
-          if (y < 4 || (y === 4 && Math.random() > 0.5)) {
-            ctx.fillStyle = Math.random() > 0.5 ? '#55a630' : '#80b918';
-          } else {
-            ctx.fillStyle = Math.random() > 0.5 ? '#7f4f24' : '#582f0e';
-          }
-          ctx.fillRect(x, y, 1, 1);
-        }
-      });
-      return [side, side, top, bottom, side, side];
     }
 
-    // Настройка 3D сцены
+    // Сцена и камера
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
-    
-    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false });
+    scene.add(camera);
+
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.domElement.id = 'three-canvas';
     document.body.appendChild(renderer.domElement);
 
-    const effect = new StereoEffect(renderer);
+    const effect = new THREE.StereoEffect(renderer);
     effect.setSize(window.innerWidth, window.innerHeight);
 
     // Свет
-    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
-    dirLight.position.set(2, 5, 3);
-    scene.add(dirLight);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    const light = new THREE.DirectionalLight(0xffffff, 0.9);
+    light.position.set(2, 4, 3);
+    scene.add(light);
 
-    const blockGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
-    const blockMats = createGrassMaterials();
-    const blocks = [];
+    // Оружие (3D бластер внизу экрана)
+    const gunGroup = new THREE.Group();
+    const gunBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 0.15, 0.5),
+      new THREE.MeshLambertMaterial({ color: 0x2f3542 })
+    );
+    const gunBarrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.03, 0.4, 8),
+      new THREE.MeshLambertMaterial({ color: 0x00d2ff })
+    );
+    gunBarrel.rotation.x = Math.PI / 2;
+    gunBarrel.position.set(0, 0.04, -0.2);
+    gunGroup.add(gunBody, gunBarrel);
+    gunGroup.position.set(0.22, -0.25, -0.5);
+    camera.add(gunGroup);
 
-    function addBlock(x, y, z) {
-      const mesh = new THREE.Mesh(blockGeo, blockMats);
-      mesh.position.set(x, y, z);
-      scene.add(mesh);
-      blocks.push(mesh);
+    // Массивы объектов
+    const enemies = [];
+    const lasers = [];
+    const particles = [];
+
+    // Создание врага в случайном месте вокруг игрока
+    function spawnEnemy() {
+      const geo = new THREE.OctahedronGeometry(0.35, 0);
+      const mat = new THREE.MeshLambertMaterial({ color: 0xff4757 });
+      const enemy = new THREE.Mesh(geo, mat);
+
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 4 + Math.random() * 3;
+      const height = (Math.random() - 0.3) * 2.5;
+
+      enemy.position.set(Math.cos(angle) * dist, height, Math.sin(angle) * dist);
+      enemy.userData = { hp: 2, speed: 0.4 + Math.random() * 0.4 };
+      scene.add(enemy);
+      enemies.push(enemy);
     }
 
-    // Ставим стартовый блок прямо перед тобой
-    addBlock(0, 0, -2);
+    // Спавним первых 5 врагов
+    for (let i = 0; i < 5; i++) spawnEnemy();
 
-    let controls;
-    const raycaster = new THREE.Raycaster();
-    let gazeTimer = 0;
-    let lastTime = performance.now();
+    // Выстрел лазером
+    function shootLaser() {
+      playSound('laser');
+      gunGroup.position.z = -0.42;
 
-    function buildFromGaze() {
-      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-      const hits = raycaster.intersectObjects(blocks);
-      if (hits.length > 0) {
-        const hit = hits[0];
-        const newPos = hit.object.position.clone().add(hit.face.normal.multiplyScalar(0.5));
-        addBlock(newPos.x, newPos.y, newPos.z);
+      const laserGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.6, 6);
+      laserGeo.rotateX(Math.PI / 2);
+      const laserMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc });
+      const laser = new THREE.Mesh(laserGeo, laserMat);
+
+      const startPos = new THREE.Vector3();
+      gunBarrel.getWorldPosition(startPos);
+      laser.position.copy(startPos);
+
+      const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+      laser.quaternion.copy(camera.quaternion);
+      laser.userData = { velocity: dir.multiplyScalar(18), life: 1.5 };
+
+      scene.add(laser);
+      lasers.push(laser);
+      }
+        // Взрыв врага на осколки
+    function explode(pos) {
+      playSound('boom');
+      for (let i = 0; i < 10; i++) {
+        const p = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.1, 0.1),
+          new THREE.MeshBasicMaterial({ color: 0xffa502 })
+        );
+        p.position.copy(pos);
+        p.userData = {
+          vel: new THREE.Vector3((Math.random()-0.5)*4, (Math.random()-0.5)*4, (Math.random()-0.5)*4),
+          life: 0.6
+        };
+        scene.add(p);
+        particles.push(p);
       }
     }
 
-    // Нажатие на экран тоже ставит блок
-    window.addEventListener('touchstart', () => {
-      if (startScreen.style.display === 'none') buildFromGaze();
+    // Управление поворотом головы (гироскоп)
+    let deviceAlpha = 0, deviceBeta = 90, deviceGamma = 0;
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.alpha !== null) {
+        deviceAlpha = e.alpha;
+        deviceBeta = e.beta;
+        deviceGamma = e.gamma;
+      }
     });
+
+    function updateCameraOrientation() {
+      const degToRad = Math.PI / 180;
+      const alpha = deviceAlpha * degToRad;
+      const beta = deviceBeta * degToRad;
+      const gamma = deviceGamma * degToRad;
+      const orient = (window.screen.orientation ? window.screen.orientation.angle : 0) * degToRad;
+
+      const euler = new THREE.Euler(beta, alpha, -gamma, 'YXZ');
+      camera.quaternion.setFromEuler(euler);
+      camera.quaternion.multiply(new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)));
+      camera.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -orient));
+    }
+
+    const raycaster = new THREE.Raycaster();
+    let shootCooldown = 0;
+    let lastTime = performance.now();
 
     function animate() {
       requestAnimationFrame(animate);
@@ -229,24 +295,75 @@
       const dt = (now - lastTime) / 1000;
       lastTime = now;
 
-      if (controls) controls.update();
+      updateCameraOrientation();
+      gunGroup.position.z += (-0.5 - gunGroup.position.z) * 10 * dt;
 
-      // Проверка взгляда на блок
       raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
-      const hits = raycaster.intersectObjects(blocks);
+      const hits = raycaster.intersectObjects(enemies);
 
+      shootCooldown -= dt;
       if (hits.length > 0) {
-        gazeTimer += dt;
-        crossLeft.classList.add('charging');
-        crossRight.classList.add('charging');
-        if (gazeTimer >= 1.5) {
-          buildFromGaze();
-          gazeTimer = 0;
+        crossLeft.classList.add('lock');
+        crossRight.classList.add('lock');
+        if (shootCooldown <= 0) {
+          shootLaser();
+          shootCooldown = 0.35;
         }
       } else {
-        gazeTimer = 0;
-        crossLeft.classList.remove('charging');
-        crossRight.classList.remove('charging');
+        crossLeft.classList.remove('lock');
+        crossRight.classList.remove('lock');
+      }
+
+      for (let i = lasers.length - 1; i >= 0; i--) {
+        const l = lasers[i];
+        l.position.addScaledVector(l.userData.velocity, dt);
+        l.userData.life -= dt;
+
+        let hitEnemy = false;
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const e = enemies[j];
+          if (l.position.distanceTo(e.position) < 0.55) {
+            hitEnemy = true;
+            e.userData.hp--;
+            e.material.color.setHex(0xffffff);
+            setTimeout(() => { if(e) e.material.color.setHex(0xff4757); }, 80);
+
+            if (e.userData.hp <= 0) {
+              explode(e.position);
+              scene.remove(e);
+              enemies.splice(j, 1);
+              score += 10;
+              hudLeft.textContent = 'Очки: ' + score;
+              hudRight.textContent = 'Очки: ' + score;
+              spawnEnemy();
+            }
+            break;
+          }
+        }
+
+        if (hitEnemy || l.userData.life <= 0) {
+          scene.remove(l);
+          lasers.splice(i, 1);
+        }
+      }
+
+      enemies.forEach(e => {
+        e.rotation.x += 1.5 * dt;
+        e.rotation.y += 2 * dt;
+        if (e.position.length() > 1.5) {
+          const toPlayer = e.position.clone().negate().normalize();
+          e.position.addScaledVector(toPlayer, e.userData.speed * dt);
+        }
+      });
+
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.position.addScaledVector(p.userData.vel, dt);
+        p.userData.life -= dt;
+        if (p.userData.life <= 0) {
+          scene.remove(p);
+          particles.splice(i, 1);
+        }
       }
 
       effect.render(scene, camera);
@@ -254,6 +371,7 @@
 
     startBtn.addEventListener('click', async () => {
       try {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         if (document.documentElement.requestFullscreen) {
           document.documentElement.requestFullscreen();
         }
@@ -264,11 +382,10 @@
         document.getElementById('cam-left').srcObject = stream;
         document.getElementById('cam-right').srcObject = stream;
 
-        controls = new DeviceOrientationControls(camera);
         startScreen.style.display = 'none';
         animate();
       } catch (err) {
-        alert('Ошибка: ' + err.message);
+        alert('Ошибка запуска: ' + err.message);
       }
     });
 
