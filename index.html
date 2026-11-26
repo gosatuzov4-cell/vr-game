@@ -3,8 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
-  <title>WebAR VR Очки</title>
-  <script src="https://aframe.io"></script>
+  <title>Minecraft AR VR</title>
   <style>
     body, html {
       margin: 0;
@@ -15,32 +14,28 @@
       background: #000;
       font-family: sans-serif;
     }
-    /* Контейнер для двух глаз */
-    #vr-container {
+    /* Видео с камеры на два глаза */
+    #vr-cam {
       display: flex;
+      position: fixed;
+      top: 0;
+      left: 0;
       width: 100vw;
       height: 100vh;
+      z-index: 1;
     }
-    .eye {
-      position: relative;
+    .eye-cam {
       width: 50vw;
       height: 100vh;
       overflow: hidden;
-      border-right: 1px solid #222;
-      box-sizing: border-box;
     }
-    /* Видео с камеры в каждом глазу */
     video {
-      position: absolute;
-      top: 0;
-      left: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
-      z-index: 1;
     }
-    /* 3D сцена */
-    a-scene {
+    /* 3D-сцена поверх камеры */
+    #three-canvas {
       position: fixed;
       top: 0;
       left: 0;
@@ -48,6 +43,25 @@
       height: 100vh;
       z-index: 2;
       pointer-events: none;
+    }
+    /* Прицелы по центру каждого глаза */
+    .crosshair {
+      position: fixed;
+      top: 50%;
+      width: 18px;
+      height: 18px;
+      border: 3px solid rgba(255, 255, 255, 0.85);
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      pointer-events: none;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    #cross-left { left: 25vw; }
+    #cross-right { left: 75vw; }
+    .crosshair.charging {
+      border-color: #2ed573;
+      transform: translate(-50%, -50%) scale(1.4);
     }
     /* Стартовый экран */
     #start-screen {
@@ -70,7 +84,7 @@
     button {
       padding: 15px 30px;
       font-size: 18px;
-      background: #00d2ff;
+      background: #2ed573;
       color: #000;
       border: none;
       border-radius: 8px;
@@ -82,72 +96,187 @@
 <body>
 
   <div id="start-screen">
-    <h2>WebAR VR Очки v2</h2>
-    <p>Поверни телефон горизонтально и нажми кнопку</p>
-    <button id="start-btn">Запустить</button>
+    <h2>Minecraft AR Очки</h2>
+    <p>Смотри на блок 1.5 секунды, чтобы пристроить к нему новый блок!</p>
+    <button id="start-btn">Начать стройку</button>
   </div>
 
-  <!-- Два экрана для левого и правого глаза -->
-  <div id="vr-container">
-    <div class="eye"><video id="cam-left" autoplay playsinline muted></video></div>
-    <div class="eye"><video id="cam-right" autoplay playsinline muted></video></div>
+  <!-- Камера -->
+  <div id="vr-cam">
+    <div class="eye-cam"><video id="cam-left" autoplay playsinline muted></video></div>
+    <div class="eye-cam"><video id="cam-right" autoplay playsinline muted></video></div>
   </div>
 
-  <!-- 3D-сцена в режиме стерео -->
-  <a-scene embedded renderer="alpha: true; antialias: true;" vr-mode-ui="enabled: false">
-    <a-light type="ambient" color="#ffffff" intensity="0.8"></a-light>
-    <a-light type="directional" color="#ffffff" intensity="0.8" position="1 3 2"></a-light>
+  <!-- Прицелы -->
+  <div id="cross-left" class="crosshair"></div>
+  <div id="cross-right" class="crosshair"></div>
 
-    <!-- Красный куб прямо перед тобой -->
-    <a-box position="0 1.5 -2.5" rotation="0 45 0" color="#ff4757" scale="0.7 0.7 0.7"
-           animation="property: rotation; to: 0 405 0; loop: true; dur: 4000; easing: linear">
-    </a-box>
+  <!-- Подключаем Three.js и StereoEffect -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com",
+        "three/addons/": "https://unpkg.com"
+      }
+    }
+  </script>
 
-    <!-- Синяя сфера слева -->
-    <a-sphere position="-2 1.5 -2" radius="0.45" color="#1e90ff"></a-sphere>
+  <script type="module">
+    import * as THREE from 'three';
+    import { StereoEffect } from 'three/addons/effects/StereoEffect.js';
+    import { DeviceOrientationControls } from 'three/addons/controls/DeviceOrientationControls.js';
 
-    <!-- Зеленая пирамида справа -->
-    <a-cone position="2 1.5 -2" radius-bottom="0.5" radius-top="0" height="0.9" color="#2ed573"></a-cone>
-
-    <!-- Желтый бублик сзади -->
-    <a-torus position="0 1.6 2.5" radius="0.5" radius-tubular="0.12" color="#ffa502"
-             animation="property: rotation; to: 360 360 0; loop: true; dur: 5000; easing: linear">
-    </a-torus>
-
-    
-  </a-scene>
-
-  <script>
     const startBtn = document.getElementById('start-btn');
     const startScreen = document.getElementById('start-screen');
-    const camLeft = document.getElementById('cam-left');
-    const camRight = document.getElementById('cam-right');
-    const scene = document.querySelector('a-scene');
+    const crossLeft = document.getElementById('cross-left');
+    const crossRight = document.getElementById('cross-right');
+
+    // Генерируем пиксельную текстуру блока травы прямо в коде
+    function createGrassMaterials() {
+      function makeCanvas(drawFn) {
+        const c = document.createElement('canvas');
+        c.width = 16; c.height = 16;
+        const ctx = c.getContext('2d');
+        drawFn(ctx);
+        const tex = new THREE.CanvasTexture(c);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        return new THREE.MeshLambertMaterial({ map: tex });
+      }
+      // Верх (зеленая трава)
+      const top = makeCanvas(ctx => {
+        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
+          ctx.fillStyle = Math.random() > 0.5 ? '#55a630' : '#80b918';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      });
+      // Низ (земля)
+      const bottom = makeCanvas(ctx => {
+        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
+          ctx.fillStyle = Math.random() > 0.5 ? '#7f4f24' : '#582f0e';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      });
+      // Бока (земля + трава сверху)
+      const side = makeCanvas(ctx => {
+        for(let x=0; x<16; x++) for(let y=0; y<16; y++) {
+          if (y < 4 || (y === 4 && Math.random() > 0.5)) {
+            ctx.fillStyle = Math.random() > 0.5 ? '#55a630' : '#80b918';
+          } else {
+            ctx.fillStyle = Math.random() > 0.5 ? '#7f4f24' : '#582f0e';
+          }
+          ctx.fillRect(x, y, 1, 1);
+        }
+      });
+      return [side, side, top, bottom, side, side];
+    }
+
+    // Настройка 3D сцены
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+    
+    const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.domElement.id = 'three-canvas';
+    document.body.appendChild(renderer.domElement);
+
+    const effect = new StereoEffect(renderer);
+    effect.setSize(window.innerWidth, window.innerHeight);
+
+    // Свет
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    dirLight.position.set(2, 5, 3);
+    scene.add(dirLight);
+
+    const blockGeo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
+    const blockMats = createGrassMaterials();
+    const blocks = [];
+
+    function addBlock(x, y, z) {
+      const mesh = new THREE.Mesh(blockGeo, blockMats);
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      blocks.push(mesh);
+    }
+
+    // Ставим стартовый блок прямо перед тобой
+    addBlock(0, 0, -2);
+
+    let controls;
+    const raycaster = new THREE.Raycaster();
+    let gazeTimer = 0;
+    let lastTime = performance.now();
+
+    function buildFromGaze() {
+      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      const hits = raycaster.intersectObjects(blocks);
+      if (hits.length > 0) {
+        const hit = hits[0];
+        const newPos = hit.object.position.clone().add(hit.face.normal.multiplyScalar(0.5));
+        addBlock(newPos.x, newPos.y, newPos.z);
+      }
+    }
+
+    // Нажатие на экран тоже ставит блок
+    window.addEventListener('touchstart', () => {
+      if (startScreen.style.display === 'none') buildFromGaze();
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      if (controls) controls.update();
+
+      // Проверка взгляда на блок
+      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      const hits = raycaster.intersectObjects(blocks);
+
+      if (hits.length > 0) {
+        gazeTimer += dt;
+        crossLeft.classList.add('charging');
+        crossRight.classList.add('charging');
+        if (gazeTimer >= 1.5) {
+          buildFromGaze();
+          gazeTimer = 0;
+        }
+      } else {
+        gazeTimer = 0;
+        crossLeft.classList.remove('charging');
+        crossRight.classList.remove('charging');
+      }
+
+      effect.render(scene, camera);
+    }
 
     startBtn.addEventListener('click', async () => {
       try {
-        // Включаем полный экран
         if (document.documentElement.requestFullscreen) {
           document.documentElement.requestFullscreen();
         }
-
-        // Запускаем камеру и дублируем на оба глаза
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'environment' },
           audio: false
         });
-        camLeft.srcObject = stream;
-        camRight.srcObject = stream;
+        document.getElementById('cam-left').srcObject = stream;
+        document.getElementById('cam-right').srcObject = stream;
 
+        controls = new DeviceOrientationControls(camera);
         startScreen.style.display = 'none';
-
-        // Включаем стерео-рендер для 3D-моделей
-        scene.setAttribute('stereo', 'eye: left');
+        animate();
       } catch (err) {
-        alert('Ошибка камеры: ' + err.message);
+        alert('Ошибка: ' + err.message);
       }
     });
-  </script>
 
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      effect.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
 </body>
 </html>
